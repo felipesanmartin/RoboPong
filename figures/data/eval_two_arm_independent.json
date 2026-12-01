@@ -1,0 +1,32 @@
+{
+ "independent_rebound": {
+  "trials": 2035,
+  "intercepted": 1990,
+  "interception_rate": 0.9778869778869779,
+  "episodes": 100,
+  "survived": 51,
+  "survival_rate": 0.51,
+  "hits_mean": 19.49,
+  "hits_se": 0.9142751227065078
+ },
+ "independent_sparse": {
+  "trials": 3612,
+  "intercepted": 3605,
+  "interception_rate": 0.998062015503876,
+  "episodes": 100,
+  "survived": 90,
+  "survival_rate": 0.9,
+  "hits_mean": 35.97,
+  "hits_se": 1.0837393598093592
+ },
+ "independent_dense": {
+  "trials": 2758,
+  "intercepted": 2743,
+  "interception_rate": 0.9945612762871646,
+  "episodes": 100,
+  "survived": 82,
+  "survival_rate": 0.82,
+  "hits_mean": 27.3,
+  "hits_se": 0.7918964578781749
+ }
+}
