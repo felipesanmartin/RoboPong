@@ -1,0 +1,42 @@
+{
+ "classical": {
+  "trials": 479,
+  "intercepted": 479,
+  "interception_rate": 1.0,
+  "episodes": 100,
+  "survived": 100,
+  "survival_rate": 1.0,
+  "hits_mean": 4.78,
+  "hits_se": 0.09957911427603681
+ },
+ "ppo_rebound": {
+  "trials": 637,
+  "intercepted": 636,
+  "interception_rate": 0.9984301412872841,
+  "episodes": 100,
+  "survived": 98,
+  "survival_rate": 0.98,
+  "hits_mean": 6.35,
+  "hits_se": 0.09420721840708386
+ },
+ "ppo_sparse": {
+  "trials": 723,
+  "intercepted": 714,
+  "interception_rate": 0.9875518672199171,
+  "episodes": 100,
+  "survived": 90,
+  "survival_rate": 0.9,
+  "hits_mean": 7.04,
+  "hits_se": 0.1660843159362136
+ },
+ "ppo_dense": {
+  "trials": 618,
+  "intercepted": 616,
+  "interception_rate": 0.9967637540453075,
+  "episodes": 100,
+  "survived": 98,
+  "survival_rate": 0.98,
+  "hits_mean": 6.14,
+  "hits_se": 0.0916733330909267
+ }
+}

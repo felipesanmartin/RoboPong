@@ -1,0 +1,32 @@
+{
+ "shared_rebound": {
+  "trials": 2024,
+  "intercepted": 2015,
+  "interception_rate": 0.9955533596837944,
+  "episodes": 100,
+  "survived": 83,
+  "survival_rate": 0.83,
+  "hits_mean": 20.03,
+  "hits_se": 0.5581137876813294
+ },
+ "shared_sparse": {
+  "trials": 2278,
+  "intercepted": 2235,
+  "interception_rate": 0.9811237928007024,
+  "episodes": 100,
+  "survived": 53,
+  "survival_rate": 0.53,
+  "hits_mean": 21.89,
+  "hits_se": 0.8307701246433938
+ },
+ "shared_dense": {
+  "trials": 1215,
+  "intercepted": 1188,
+  "interception_rate": 0.9777777777777777,
+  "episodes": 100,
+  "survived": 71,
+  "survival_rate": 0.71,
+  "hits_mean": 11.34,
+  "hits_se": 0.5628889766197238
+ }
+}

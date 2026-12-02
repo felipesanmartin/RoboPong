@@ -1,0 +1,12 @@
+{
+ "classical": {
+  "trials": 1973,
+  "intercepted": 1971,
+  "interception_rate": 0.9989863152559554,
+  "episodes": 100,
+  "survived": 98,
+  "survival_rate": 0.98,
+  "hits_mean": 19.69,
+  "hits_se": 0.4031612580593527
+ }
+}
