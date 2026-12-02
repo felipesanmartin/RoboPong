@@ -56,19 +56,23 @@ def main(args: argparse.Namespace):
         args: Parsed command-line arguments specifying simulation options.
     """
     render_mode = "rgb_array" if args.record else (None if args.headless else "human")
-    env = TwoArmHockeyUR5eEnv(render_mode=render_mode)
+    env = TwoArmHockeyUR5eEnv(render_mode=render_mode, show_camera=render_mode == "human")
     if args.record:
         os.makedirs(args.record, exist_ok=True)
 
+    # Same header, episode lines and summary as scripts/run_ur5e.py
     print("=" * 68)
-    print("Two-Arm UR5e Air Hockey Classical Controller")
+    print("Running Classical 6-DOF UR5e Hockey Controller on Both Arms")
+    print("Side Walls:  ENABLED (rebound bank shots)")
+    print("Puck Sensor: Ground Truth State")
+    print("Environment: two_arm")
     print(f"Episodes:    {args.episodes or 'continuous'} (seeds from {args.seed_start})")
-    print(f"Rendering:   {'Recording to ' + args.record if args.record else 'Headless' if args.headless else 'Interactive MuJoCo GUI'}")
+    print(f"Rendering:   {'Recording to ' + args.record if args.record else 'Headless' if args.headless else 'Interactive MuJoCo GUI (50 FPS)'}")
     print("=" * 68)
 
     # Same smoothing limits as the single-arm classical controller
     max_dx, max_dy = 0.08, 0.12
-    hits, lengths = [], []
+    hits, lengths, rebounds = [], [], []
     ep = 0
     try:
         while not args.episodes or ep < args.episodes:
@@ -108,10 +112,11 @@ def main(args: argparse.Namespace):
                 writer.close()
             hits.append(info["wall_hits"])
             lengths.append(info["step_count"])
-            status = f"SURVIVED ({env.max_episode_steps} STEPS)" if truncated and not terminated else f"MISSED BY ARM {str(info['missed_by']).upper()}"
+            rebounds.append(info["rebounds"])
+            status = f"SURVIVED ({env.max_episode_steps} STEPS)" if truncated and not terminated else "MISSED / OUT"
             print(
-                f"Episode {ep:3d} | Status: {status:22s} | Paddle hits: {info['wall_hits']:2d} "
-                f"(A {info['rebounds_a']:2d} returns, B {info['rebounds_b']:2d} returns) | Steps: {info['step_count']:4d}"
+                f"Episode {ep:2d} | Status: {status:21s} | Rebounds: {info['rebounds']:2d} | "
+                f"Paddle hits: {info['wall_hits']:2d} | Steps: {info['step_count']:3d}"
             )
             if env.viewer is not None and not env.viewer.is_running():
                 break
@@ -124,8 +129,13 @@ def main(args: argparse.Namespace):
         n = len(hits)
         survived = sum(l >= env.max_episode_steps for l in lengths)
         print("=" * 68)
-        print(f"Episodes: {n} | Paddle hits/ep: {np.mean(hits):.2f} ± {np.std(hits) / np.sqrt(n):.2f} | "
-              f"Survival: {survived}/{n} ({survived / n:.0%})")
+        print("Evaluation Results Summary:")
+        print(f"Episodes Completed: {n}")
+        print(f"Total Rebounds:     {sum(rebounds)} ({sum(rebounds) / n:.1f} per episode)")
+        print(f"Total Paddle Hits:  {sum(hits)} ({sum(hits) / n:.1f} per episode)")
+        print(f"Survival Rate:      {survived}/{n} ({survived / n:.0%})")
+        print(f"Mean Episode Length: {np.mean(lengths):.1f} steps")
+        print("=" * 68)
 
 
 if __name__ == "__main__":

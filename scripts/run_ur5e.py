@@ -195,7 +195,7 @@ def print_summary(results: dict, max_steps: int, hit_label: str = "Wall Hits", g
     print(f"Episodes Completed: {len(results['rewards'])}")
     print(f"Mean Episode Reward: {np.mean(results['rewards']):.1f} +/- {np.std(results['rewards']):.1f}")
     print(f"Total Rebounds:     {total_rebounds} ({total_rebounds / n:.1f} per episode)")
-    print(f"Total {hit_label + ':':13s}{total_wall_hits} ({total_wall_hits / n:.1f} per episode)")
+    print(f"Total {hit_label + ':':14s}{total_wall_hits} ({total_wall_hits / n:.1f} per episode)")
     print(f"Survival Rate:      {survived}/{len(results['lengths'])} ({survived / n:.0%})")
     print(f"Mean Episode Length: {np.mean(results['lengths']):.1f} steps")
     print("=" * 68)
@@ -259,12 +259,14 @@ def main(args: argparse.Namespace):
                 render_mode=None if args.headless else "human",
                 reward_type=args.reward,
                 reward_params=reward_params,
+                show_camera=not args.headless,
             )
         elif args.env == "two_arm":
             env = TwoArmHockeyUR5eEnv(
                 render_mode=None if args.headless else "human",
                 reward_type=args.reward,
                 reward_params=reward_params,
+                show_camera=not args.headless,
             )
         elif goal_task:
             env = GoalUR5eEnv(

@@ -46,6 +46,7 @@ class TwoArmHockeyUR5eEnv(BaseUR5eEnv):
         render_size: Tuple[int, int] = (720, 1280),
         render_camera: str = "side_view",
         model_path: Optional[str] = None,
+        show_camera: bool = False,
     ):
         super().__init__(
             model_path=model_path or TWO_ARM_MODEL,
@@ -55,6 +56,7 @@ class TwoArmHockeyUR5eEnv(BaseUR5eEnv):
             render_mode=render_mode,
             arm_prefixes=("a_", "b_"),
             mirror_x=0.0,
+            show_camera=show_camera,
         )
         self.render_size = render_size
         self.render_camera = render_camera
@@ -120,6 +122,12 @@ class TwoArmHockeyUR5eEnv(BaseUR5eEnv):
         for i, arm in enumerate(self.arms):
             self.set_velocity_target(arm, action[2 * i : 2 * i + 2])
         return self._advance(action)
+
+    def simulate(self):
+        super().simulate()
+        # Camera feed is for display only, control always uses the true puck state
+        if self.detector is not None:
+            self.last_camera_frame = self.detector.detect(self.data)[4]
 
     def step_targets(self, targets: List[np.ndarray]):
         """Step with a paddle target per arm (local frame), used by the classical controller."""

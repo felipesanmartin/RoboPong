@@ -131,15 +131,15 @@ def main(args: argparse.Namespace):
 
     # Initialize vision-based puck color detector & state estimator
     detector = None
-    if args.use_camera:  # or not args.headless:
+    # With the viewer open, show the camera feed even when control uses the true puck state, as run_ur5e.py does
+    if args.use_camera or not args.headless:
         detector = PuckColorDetector(model, camera_name="top_down")
-
-    print(detector)
 
     paddle_geom_id = model.geom("paddle_geom").id
     puck_geom_id = model.geom("puck_geom").id
     puck_body_id = model.body("hockey_puck").id
     site_id = model.site("paddle_site").id
+    wall_geom_id = model.geom("front_wall").id
 
     # Initialize robot and puck from ready keyframe
     data.qpos[:] = model.key("ready").qpos
@@ -147,22 +147,22 @@ def main(args: argparse.Namespace):
     reset_puck(data, model)
     mujoco.mj_forward(model, data)
 
+    max_steps = 1000
+
+    # Same header, episode lines and summary as scripts/run_ur5e.py
     print("=" * 68)
-    print("6-DOF UR5e Industrial Manipulator Air Hockey Controller")
+    print("Running Classical 6-DOF UR5e Hockey Rebound Controller")
     print(f"Model:       {model_name}")
-    print(
-        f"Side Walls:  {'ENABLED (rebound bank shots)' if side_walls else 'DISABLED (open court)'}"
-    )
-    print(
-        f"Puck Sensor: {'BIRD-EYE CAMERA (Color Detector)' if args.use_camera else 'Ground Truth Physics State'}"
-    )
-    print(
-        f"Rendering:   {'Headless mode' if args.headless else 'Interactive MuJoCo GUI (50 FPS) + Camera Feed'}"
-    )
+    print(f"Side Walls:  {'ENABLED (rebound bank shots)' if side_walls else 'DISABLED (open court)'}")
+    print(f"Puck Sensor: {'BIRD-EYE CAMERA (Color Detector)' if args.use_camera else 'Ground Truth State'}")
+    print("Environment: single")
+    print(f"Episodes:    {args.episodes or 'continuous'}")
+    print(f"Rendering:   {'Headless' if args.headless else 'Interactive MuJoCo GUI (50 FPS) + Camera Feed'}")
     print("=" * 68)
 
     ep_count = 0
     total_rebounds = 0
+    results = {"lengths": [], "rebounds": [], "wall_hits": []}
     dt_ctrl = 0.02  # 50 Hz control rate
     substeps = int(dt_ctrl / model.opt.timestep)
 
@@ -188,11 +188,14 @@ def main(args: argparse.Namespace):
             if detector is not None:
                 detector.reset()
             ep_rebounds = 0
+            ep_wall_hits = 0
+            prev_wall_contact = False
+            missed = False
             step_count = 0
             cur_target_xe = base_xe
             cur_target_ye = 0.0
 
-            while step_count < 1000:
+            while step_count < max_steps:
                 t_step_start = time.time()
 
                 # 0. Vision-based Puck State Estimation vs Ground Truth
@@ -244,10 +247,17 @@ def main(args: argparse.Namespace):
 
                 # 5. Physics Substepping (1000 Hz)
                 contact_hit = False
+                wall_contact = False
                 for _ in range(substeps):
                     # Gravity compensation feedforward
                     data.qfrc_applied[:6] = kin.get_gravity_compensation(data)
                     mujoco.mj_step(model, data)
+
+                    for c in range(data.ncon):
+                        if puck_geom_id in (data.contact[c].geom1, data.contact[c].geom2) and wall_geom_id in (
+                            data.contact[c].geom1, data.contact[c].geom2
+                        ):
+                            wall_contact = True
 
                     if not contact_hit and (data.time - last_contact_time > 0.18):
                         for c in range(data.ncon):
@@ -267,16 +277,16 @@ def main(args: argparse.Namespace):
                 if contact_hit:
                     ep_rebounds += 1
                     total_rebounds += 1
-                    paddle_x = data.site_xpos[site_id][0]
-                    print(
-                        f"  [REBOUND #{total_rebounds:2d}] Hit at ({px:+.2f}, {py:+.2f}) | "
-                        f"Outgoing Vx: {data.qvel[6]:+.2f} m/s | Paddle X: {paddle_x:+.2f} m"
-                    )
+                # Count each wall hit once, even if the contact spans several steps
+                if wall_contact and not prev_wall_contact:
+                    ep_wall_hits += 1
+                prev_wall_contact = wall_contact
 
                 step_count += 1
 
                 # Check puck miss or out of bounds
                 if px < -1.95 or (not side_walls and abs(py) > 1.55):
+                    missed = True
                     break
 
                 if viewer_ctx:
@@ -287,11 +297,14 @@ def main(args: argparse.Namespace):
                     if dt_ctrl - elapsed > 0:
                         time.sleep(dt_ctrl - elapsed)
 
-            status = "SURVIVED (500 STEPS)" if step_count >= 500 else "MISSED / OUT"
+            status = f"SURVIVED ({max_steps} STEPS)" if not missed and step_count >= max_steps else "MISSED / OUT"
             print(
-                f"Episode {ep_count:3d} | Status: {status:20s} | "
-                f"Rebounds: {ep_rebounds:2d} | Total: {total_rebounds:3d} | Steps: {step_count:3d}"
+                f"Episode {ep_count:2d} | Status: {status:21s} | Rebounds: {ep_rebounds:2d} | "
+                f"Wall hits: {ep_wall_hits:2d} | Steps: {step_count:3d}"
             )
+            results["lengths"].append(step_count)
+            results["rebounds"].append(ep_rebounds)
+            results["wall_hits"].append(ep_wall_hits)
 
             if viewer_ctx and not viewer_ctx.is_running():
                 break
@@ -307,9 +320,16 @@ def main(args: argparse.Namespace):
         if detector is not None:
             detector.close()
 
-    print(
-        f"\nFinal Summary: {ep_count} episodes, {total_rebounds} total rebounds executed."
-    )
+    n = max(1, len(results["lengths"]))
+    survived = sum(l >= max_steps for l in results["lengths"])
+    print("=" * 68)
+    print("Evaluation Results Summary:")
+    print(f"Episodes Completed: {len(results['lengths'])}")
+    print(f"Total Rebounds:     {sum(results['rebounds'])} ({sum(results['rebounds']) / n:.1f} per episode)")
+    print(f"Total Wall Hits:    {sum(results['wall_hits'])} ({sum(results['wall_hits']) / n:.1f} per episode)")
+    print(f"Survival Rate:      {survived}/{len(results['lengths'])} ({survived / n:.0%})")
+    print(f"Mean Episode Length: {np.mean(results['lengths']):.1f} steps")
+    print("=" * 68)
 
 
 if __name__ == "__main__":
