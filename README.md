@@ -95,6 +95,46 @@ Trains a continuous-action Proximal Policy Optimization (PPO) agent using Stable
 
 ---
 
+### Play the air hockey goal game
+
+The goal game and the saved goal/self-play models need the Python 3.11 environment
+(MuJoCo 4, NumPy 2). Set it up once, as described at the top of `requirements-two-arm.txt`:
+
+```bash
+python3 -m pip install --user uv
+uv python install 3.11
+uv venv .venv311 --python 3.11
+source .venv311/bin/activate
+uv pip install -r requirements-two-arm.txt
+```
+
+Each command opens the MuJoCo viewer; add `--headless --episodes 100` to skip the viewer
+and just print the score.
+
+* **Single player: the robot shoots at the goal.** One shot per episode; the summary
+  prints the goal / miss / concede rates.
+  ```bash
+  python3 scripts/run_ur5e.py --env goal --episodes 10 \
+      --model_path saved_models/ur5e_ppo_goal_wide/best_model/best_model.zip
+  ```
+* **PPO vs the classical controller.** Arm A (left, defends the blue goal) is the
+  self-play PPO policy; arm B (right, defends the orange goal) is the classical controller,
+  which moves its paddle to where the puck will cross its paddle line. One episode is one
+  point and the serve alternates; the summary prints A wins / B wins / draws.
+  ```bash
+  python3 scripts/run_ur5e.py --env two_arm_goal --episodes 10 \
+      --model_path saved_models/ur5e_selfplay/best_model/best_model.zip --opponent classical
+  ```
+  For the policy before self-play, use
+  `--model_path saved_models/ur5e_ppo_goal_wide/best_model/best_model.zip`
+  (100 points: self-play 25 won / 28 lost / 47 draws; before self-play 13 / 65 / 22).
+* **Record a match to mp4** (scoreboard included; `--camera top_down` for a bird's-eye view):
+  ```bash
+  python3 scripts/record_match.py --points 8 --out videos/selfplay_vs_classical.mp4
+  ```
+
+---
+
 ### Air hockey goal task (`--env goal`)
 
 Single arm, same 2-dim action as the rebound task, in `hockey_ur5e_goal_world.xml`
@@ -127,7 +167,8 @@ mouth, and small time and action penalties.
 
 `hockey_ur5e_two_arm_goal_world.xml`: the two-arm table with a 0.80 m goal behind each arm
 (`envs/two_arm_goal_env.py`). Each arm sees the single-arm goal task in its own frame, so
-any single-arm (23-input) policy can play either side. One episode is one point: it ends on
+any single-arm (23- or 26-input) policy can play either side, and `--opponent classical`
+puts the classical controller on arm B. One episode is one point: it ends on
 a goal or after 1000 steps (20 s, a draw); the serve alternates between the arms.
 Walls are 0.30 m thick and reach 0.2 m below the table: with walls resting on the table,
 a puck pinned more than 3 cm into a wall got a vertical contact normal and slid through.
