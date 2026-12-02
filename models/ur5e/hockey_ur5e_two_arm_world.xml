@@ -34,8 +34,11 @@
       contype="2" conaffinity="2" solref="0.004 1.0" solimp="0.95 0.99 0.003"/>
     <site name="midline" type="box" pos="0 0 0.001" size="0.01 0.85 0.001" material="midline_mat"/>
 
-    <geom name="left_wall" type="box" pos="0.0 0.90 0.10" size="2.05 0.05 0.10" material="wall_mat"/>
-    <geom name="right_wall" type="box" pos="0.0 -0.90 0.10" size="2.05 0.05 0.10" material="wall_mat"/>
+    <!-- Walls are 0.30 m thick and reach 0.2 m below the table (inner faces unchanged). The puck is only
+         3 cm tall: when a wall rested on the table and the puck was pushed > 3 cm into it, the contact
+         normal flipped to vertical and the puck slid through the wall. -->
+    <geom name="left_wall" type="box" pos="0.0 1.0 0.0" size="2.25 0.15 0.20" material="wall_mat"/>
+    <geom name="right_wall" type="box" pos="0.0 -1.0 0.0" size="2.25 0.15 0.20" material="wall_mat"/>
 
     <frame pos="0 0 0">
       <attach model="arm" body="pedestal" prefix="a_"/>

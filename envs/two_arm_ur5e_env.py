@@ -45,9 +45,10 @@ class TwoArmHockeyUR5eEnv(BaseUR5eEnv):
         reward_params: Optional[Dict[str, Any]] = None,
         render_size: Tuple[int, int] = (720, 1280),
         render_camera: str = "side_view",
+        model_path: Optional[str] = None,
     ):
         super().__init__(
-            model_path=TWO_ARM_MODEL,
+            model_path=model_path or TWO_ARM_MODEL,
             side_walls=True,
             frame_skip=frame_skip,
             max_episode_steps=max_episode_steps,

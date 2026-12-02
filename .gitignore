@@ -72,3 +72,6 @@ saved_models/**/logs/
 events.out.tfevents.*
 wandb/
 runs/
+
+# Self-play opponent pools (past snapshots; only needed to resume self-play)
+saved_models/**/pool/

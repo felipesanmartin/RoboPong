@@ -333,7 +333,120 @@ class DenseWallHitRewardFunction(BaseRewardFunction):
         return float(reward)
 
 
-REWARD_TYPES = ("rebound", "sparse", "dense")
+def predict_goal_line_y(
+    puck_x: float,
+    puck_y: float,
+    puck_vx: float,
+    puck_vy: float,
+    goal_line_x: float = 1.89,
+    wall_y: float = 0.79,
+) -> float:
+    """Y where a puck moving in +x reaches goal_line_x, folding in side-wall bounces.
+
+    goal_line_x and wall_y are limits for the puck centre (wall faces minus the 0.06 m
+    puck radius).
+    """
+    t = max(0.0, goal_line_x - puck_x) / max(puck_vx, 1e-6)
+    y = puck_y + puck_vy * t
+    # Mirror reflections between the side walls: the path repeats every 4 * wall_y
+    m = (y + wall_y) % (4.0 * wall_y)
+    return m - wall_y if m <= 2.0 * wall_y else 3.0 * wall_y - m
+
+
+@dataclass
+class GoalRewardWeights:
+    """Weights for GoalRewardFunction (air hockey: score into the opponent's goal).
+
+    Attributes:
+        w_goal: Bonus when the puck enters the opponent's goal.
+        w_conceded: Penalty when the puck gets past the robot or leaves the table.
+        w_hit: Small bonus for each forward strike of the puck.
+        w_aim: Shaping: potential when the puck is heading for the goal mouth.
+        sigma_aim: Width (m) of the aim bell around the goal centre at the goal line.
+        min_shot_vx: Puck +x speed (m/s) needed to count as a shot.
+        w_time: Constant penalty every step (score sooner).
+        w_action_reg: L2 penalty on actions.
+    """
+
+    w_goal: float = 10.0
+    w_conceded: float = 10.0
+    w_hit: float = 0.5
+    w_aim: float = 3.0
+    sigma_aim: float = 0.30
+    min_shot_vx: float = 0.3
+    w_time: float = 0.005
+    w_action_reg: float = 0.001
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "GoalRewardWeights":
+        valid_keys = {f.name for f in fields(cls)}
+        unknown = set(data) - valid_keys
+        if unknown:
+            raise ValueError(f"Unknown goal reward weights: {sorted(unknown)}")
+        return cls(**{k: float(v) for k, v in data.items()})
+
+
+class GoalRewardFunction(BaseRewardFunction):
+    """Goal scored / conceded, a small strike bonus, and aim shaping.
+
+    The aim term is potential-based (Ng et al., 1999): the potential is high while the
+    puck is moving toward the goal mouth, so a well-aimed strike is rewarded the moment it
+    happens instead of ~2 s later when the puck arrives, without changing which policy is
+    optimal. Uses info keys 'goal_scored', 'conceded', 'contact_detected', 'terminated'.
+    """
+
+    def __init__(
+        self,
+        weights: Optional[GoalRewardWeights] = None,
+        gamma: float = 0.99,
+        goal_line_x: float = 1.89,
+        wall_y: float = 0.79,
+    ):
+        self.weights = weights if weights is not None else GoalRewardWeights()
+        self.gamma = gamma
+        self.goal_line_x = goal_line_x
+        self.wall_y = wall_y
+        self.prev_phi: Optional[float] = None
+
+    def potential(self, obs: np.ndarray) -> float:
+        w = self.weights
+        puck_x, puck_y, puck_vx, puck_vy = (float(v) for v in obs[4:8])
+        if puck_vx < w.min_shot_vx:
+            return 0.0
+        y = predict_goal_line_y(puck_x, puck_y, puck_vx, puck_vy, self.goal_line_x, self.wall_y)
+        return w.w_aim * float(np.exp(-(y**2) / (2.0 * w.sigma_aim**2)))
+
+    def reset(self, obs: np.ndarray) -> None:
+        self.prev_phi = self.potential(obs)
+
+    def compute(
+        self,
+        obs: np.ndarray,
+        action: Optional[np.ndarray],
+        info: Dict[str, Any],
+    ) -> float:
+        w = self.weights
+        terminated = bool(info.get("terminated", False))
+
+        # Terminal states have zero potential so the shaping stays unbiased
+        phi = 0.0 if terminated else self.potential(obs)
+        prev_phi = self.potential(obs) if self.prev_phi is None else self.prev_phi
+        reward = self.gamma * phi - prev_phi
+        self.prev_phi = phi
+
+        if info.get("goal_scored", False):
+            reward += w.w_goal
+        if info.get("conceded", False):
+            reward -= w.w_conceded
+        if info.get("contact_detected", False):
+            reward += w.w_hit
+        reward -= w.w_time
+        if action is not None:
+            reward -= w.w_action_reg * float(np.sum(np.square(action)))
+        return float(reward)
+
+
+REWARD_TYPES = ("rebound", "sparse", "dense", "goal")
 
 
 def make_reward_function(
@@ -360,4 +473,7 @@ def make_reward_function(
             back_wall_x=back_wall_x,
             gamma=gamma,
         )
+    if reward_type == "goal":
+        gamma = float(params.pop("gamma", 0.99))
+        return GoalRewardFunction(weights=GoalRewardWeights.from_dict(params), gamma=gamma)
     raise ValueError(f"Unknown reward_type {reward_type!r}; expected one of {REWARD_TYPES}")

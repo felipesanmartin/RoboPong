@@ -11,6 +11,10 @@ Usage (from RoboPong/ directory):
                  sparse=saved_models/ur5e_ppo_sparse/ppo_ur5e_final.zip
     python3 scripts/run_ur5e.py --env two_arm --reward sparse
     python3 scripts/run_ur5e.py --env two_arm --reward sparse --independent
+    python3 scripts/run_ur5e.py --env goal
+    python3 scripts/run_ur5e.py --env two_arm_goal --episodes 20
+    python3 scripts/run_ur5e.py --env two_arm_goal --model_path goal.zip --opponent rebound.zip
+    python3 scripts/run_ur5e.py --env two_arm_goal --model_path goal.zip --opponent classical
 """
 
 import argparse
@@ -29,6 +33,9 @@ if _project_root not in sys.path:
 
 from envs.two_arm_ur5e_env import TwoArmHockeyUR5eEnv
 from envs.hockey_ur5e_env import HockeyUR5eEnv
+from envs.goal_ur5e_env import GoalUR5eEnv
+from envs.two_arm_goal_env import TwoArmGoalUR5eEnv
+from envs.selfplay_env import classical_action
 from envs.rewards import REWARD_TYPES
 from scripts.train_ur5e import default_model_dir, load_config, reward_params_for
 
@@ -45,21 +52,32 @@ def find_default_model(reward_type: str = "rebound", env_type: str = "single") -
     return ""
 
 
-def make_policy(model, env, deterministic: bool):
-    """Return obs -> action for env, running single-arm policies on each arm of the two-arm env."""
-    single_arm = model.observation_space.shape[0] == 23
+def make_policy(model, env, deterministic: bool, opponent=None):
+    """Return obs -> action for env, running single-arm policies on each arm of the two-arm env.
+
+    opponent: optional second single-arm model for arm B, or "classical" for the classical
+    blocker (default: the same model on both arms).
+    """
+    # A model with fewer inputs than the env provides gets the first ones: goal envs append
+    # extra entries (predicted arrival) after the classic 23-dim observation
+    n_in = model.observation_space.shape[0]
+    single_arm = n_in in (23, 26)  # classic, or with predicted arrival
     if isinstance(env, TwoArmHockeyUR5eEnv) and single_arm:
-        low, high = model.observation_space.low, model.observation_space.high
+        arm_models = [model, opponent or model]
 
         def act(obs):
             # Each arm sees only its own observation, clipped like in single-arm training
             return np.concatenate([
-                model.predict(np.clip(env.local_obs(arm), low, high), deterministic=deterministic)[0]
-                for arm in env.arms
+                classical_action(env, arm) if isinstance(m, str) else m.predict(
+                    np.clip(env.local_obs(arm)[: m.observation_space.shape[0]],
+                            m.observation_space.low, m.observation_space.high),
+                    deterministic=deterministic,
+                )[0]
+                for m, arm in zip(arm_models, env.arms)
             ])
 
         return act
-    return lambda obs: model.predict(obs, deterministic=deterministic)[0]
+    return lambda obs: model.predict(obs[:n_in], deterministic=deterministic)[0]
 
 
 def run_episodes(policy, env, args: argparse.Namespace, verbose: bool) -> dict:
@@ -74,12 +92,15 @@ def run_episodes(policy, env, args: argparse.Namespace, verbose: bool) -> dict:
     Returns:
         Dictionary of per-episode reward, length, rebounds and wall hits lists.
     """
-    results = {"rewards": [], "lengths": [], "rebounds": [], "wall_hits": []}
+    results = {"rewards": [], "lengths": [], "rebounds": [], "wall_hits": [], "goals": [], "conceded": [], "winners": []}
+    match = isinstance(env, TwoArmGoalUR5eEnv)
     dt = env.dt_ctrl
 
     for ep in range(1, args.episodes + 1):
         # Same seeds for every model so they all face the same pucks
-        obs, info = env.reset(seed=args.seed_start + ep - 1)
+        # In a two-arm match the serve alternates between the arms
+        options = {"receiver": (ep - 1) % 2} if match else None
+        obs, info = env.reset(seed=args.seed_start + ep - 1, options=options)
         ep_reward = 0.0
         step_count = 0
         done = False
@@ -105,8 +126,22 @@ def run_episodes(policy, env, args: argparse.Namespace, verbose: bool) -> dict:
         results["lengths"].append(step_count)
         results["rebounds"].append(info.get("rebounds", 0))
         results["wall_hits"].append(info.get("wall_hits", 0))
+        results["goals"].append(info.get("goals", 0))
+        results["conceded"].append(info.get("conceded", 0))
+        results["winners"].append(info.get("winner"))
 
-        if verbose:
+        if verbose and match:
+            print(
+                f"Point {ep:3d} | {str(info.get('outcome')).upper():7s} | "
+                f"Strikes A/B: {info.get('strikes_a', 0):2d}/{info.get('strikes_b', 0):2d} | Steps: {step_count:4d}"
+            )
+        elif verbose and isinstance(env, GoalUR5eEnv):
+            print(
+                f"Episode {ep:2d} | {str(info.get('outcome')).upper():8s} | "
+                f"Reward: {ep_reward:6.1f} | Strikes: {info.get('rebounds', 0):2d} | "
+                f"Post/wall hits: {info.get('wall_hits', 0):2d} | Steps: {step_count:3d}"
+            )
+        elif verbose:
             status = f"SURVIVED ({env.max_episode_steps} STEPS)" if step_count >= env.max_episode_steps else "MISSED / OUT"
             hit_label = "Paddle hits" if isinstance(env, TwoArmHockeyUR5eEnv) else "Wall hits"
             print(
@@ -122,9 +157,36 @@ def run_episodes(policy, env, args: argparse.Namespace, verbose: bool) -> dict:
     return results
 
 
-def print_summary(results: dict, max_steps: int, hit_label: str = "Wall Hits"):
+def print_summary(results: dict, max_steps: int, hit_label: str = "Wall Hits", goal_task: bool = False,
+                  match: bool = False):
     """Print the summary block for one model and puck sensor."""
     n = max(1, len(results["rewards"]))
+    if match:
+        w = results["winners"]
+        a, b = w.count("a"), w.count("b")
+        print("=" * 68)
+        print("Match Summary (arm A = model, arm B = opponent):")
+        print(f"Points played:      {len(w)}")
+        print(f"Arm A won:          {a} ({a / n:.0%})")
+        print(f"Arm B won:          {b} ({b / n:.0%})")
+        print(f"No score:           {n - a - b} (draw at {max_steps} steps or puck off the table)")
+        print(f"Strikes per point:  {sum(results['rebounds']) / n:.1f}")
+        print(f"Mean point length:  {np.mean(results['lengths']):.0f} steps ({np.mean(results['lengths']) * 0.02:.1f} s)")
+        print("=" * 68)
+        return
+    if goal_task:
+        goals, conceded = sum(results["goals"]), sum(results["conceded"])
+        print("=" * 68)
+        print("Evaluation Results Summary:")
+        print(f"Episodes Completed: {len(results['rewards'])}")
+        print(f"Mean Episode Reward: {np.mean(results['rewards']):.1f} +/- {np.std(results['rewards']):.1f}")
+        print(f"Goals scored:       {goals}/{n} ({goals / n:.0%})")
+        print(f"Goals conceded:     {conceded}/{n} ({conceded / n:.0%})")
+        print(f"Missed / timeout:   {n - goals - conceded}/{n}")
+        print(f"Strikes per episode: {sum(results['rebounds']) / n:.1f}")
+        print(f"Mean Episode Length: {np.mean(results['lengths']):.1f} steps")
+        print("=" * 68)
+        return
     total_rebounds = sum(results["rebounds"])
     total_wall_hits = sum(results["wall_hits"])
     survived = sum(l >= max_steps for l in results["lengths"])
@@ -150,10 +212,22 @@ def main(args: argparse.Namespace):
 
     if args.models:
         models = dict(spec.split("=", 1) for spec in args.models)
+    elif args.env == "two_arm_goal":
+        models = {"goal": args.model_path or find_default_model("goal", "goal")}
     elif args.independent:
         models = {f"{args.reward}_independent": args.model_path or find_default_model(args.reward)}
     else:
         models = {args.reward: args.model_path or find_default_model(args.reward, args.env)}
+    goal_task = args.env == "goal"
+    match = args.env == "two_arm_goal"
+    opponent = None
+    if match and args.opponent == "classical":
+        opponent = "classical"
+    elif match and args.opponent:
+        if not os.path.exists(args.opponent):
+            print(f"Error: opponent model not found at '{args.opponent}'")
+            sys.exit(1)
+        opponent = PPO.load(args.opponent, device="cpu")
     for name, path in models.items():
         if not path or not os.path.exists(path):
             print(f"Error: Trained UR5e model '{name}' not found at '{path}'!")
@@ -161,7 +235,7 @@ def main(args: argparse.Namespace):
             sys.exit(1)
 
     modes = args.modes or (["camera"] if args.use_camera else ["gt"])
-    if args.env == "two_arm" and "camera" in modes:
+    if args.env in ("two_arm", "two_arm_goal") and "camera" in modes:
         print("Error: the two-arm env only supports ground-truth puck state (--modes gt).")
         sys.exit(1)
     verbose = len(models) == 1 and len(modes) == 1
@@ -180,9 +254,23 @@ def main(args: argparse.Namespace):
 
     results = {}
     for mode in modes:
-        if args.env == "two_arm":
+        if match:
+            env = TwoArmGoalUR5eEnv(
+                render_mode=None if args.headless else "human",
+                reward_type=args.reward,
+                reward_params=reward_params,
+            )
+        elif args.env == "two_arm":
             env = TwoArmHockeyUR5eEnv(
                 render_mode=None if args.headless else "human",
+                reward_type=args.reward,
+                reward_params=reward_params,
+            )
+        elif goal_task:
+            env = GoalUR5eEnv(
+                render_mode=None if args.headless else "human",
+                use_camera=(mode == "camera"),
+                show_camera=not args.headless,
                 reward_type=args.reward,
                 reward_params=reward_params,
             )
@@ -199,11 +287,32 @@ def main(args: argparse.Namespace):
         try:
             for name, path in models.items():
                 # Small policy, so CPU keeps the GPU free for other work
-                model = PPO.load(path, device="cpu")
-                policy = make_policy(model, env, args.deterministic)
+                try:
+                    model = PPO.load(path, device="cpu")
+                except ModuleNotFoundError:
+                    # Old venv (Python 3.8 / NumPy 1.x) can't unpickle fields of
+                    # models saved with NumPy 2.x. Evaluation doesn't need them,
+                    # so supply stand-ins. Prefer .venv311 (requirements-two-arm.txt).
+                    compat = {
+                        "observation_space": env.observation_space,
+                        "action_space": env.action_space,
+                        "lr_schedule": lambda _: 0.0,
+                        "clip_range": lambda _: 0.2,
+                        "_last_obs": None,
+                        "_last_episode_starts": None,
+                        "ep_info_buffer": None,
+                        "ep_success_buffer": None,
+                        "rollout_buffer_class": None,
+                    }
+                    model = PPO.load(path, device="cpu", custom_objects=compat)
+                if match and model.observation_space.shape[0] not in (23, 26):
+                    print(f"Error: two_arm_goal plays single-arm (23- or 26-input) models; '{path}' has "
+                          f"{model.observation_space.shape[0]} inputs.")
+                    sys.exit(1)
+                policy = make_policy(model, env, args.deterministic, opponent)
                 results[(name, mode)] = run_episodes(policy, env, args, verbose)
                 if verbose:
-                    print_summary(results[(name, mode)], env.max_episode_steps, hit_label)
+                    print_summary(results[(name, mode)], env.max_episode_steps, hit_label, goal_task, match)
                 else:
                     print(f"[{mode}] {name} done", flush=True)
         except KeyboardInterrupt:
@@ -213,9 +322,10 @@ def main(args: argparse.Namespace):
             max_steps = env.max_episode_steps
             env.close()
 
-    # Wall hits are mean ± standard error over episodes
+    # Wall hits are mean ± standard error over episodes; for the goal task, goal and concede rates
+    col_a, col_b = ("A win %", "B win %") if match else ("goal %", "concede %") if goal_task else ("hits", "survive")
     header = f"{'policy':24s}" + "".join(
-        f" | {mode.upper() + ' hits':>13s} {mode.upper() + ' survive':>14s}" for mode in modes
+        f" | {mode.upper() + ' ' + col_a:>13s} {mode.upper() + ' ' + col_b:>14s}" for mode in modes
     )
     print("\n" + header + "\n" + "-" * len(header))
     for name in models:
@@ -224,6 +334,12 @@ def main(args: argparse.Namespace):
             r = results.get((name, mode))
             if not r or not r["lengths"]:
                 line += f" | {'-':>13s} {'-':>14s}"
+                continue
+            if match:
+                line += f" | {r['winners'].count('a') / len(r['winners']):13.0%} {r['winners'].count('b') / len(r['winners']):14.0%}"
+                continue
+            if goal_task:
+                line += f" | {np.mean(r['goals']):13.0%} {np.mean(r['conceded']):14.0%}"
                 continue
             hits = np.array(r["wall_hits"], dtype=float)
             survive = np.mean([l >= max_steps for l in r["lengths"]])
@@ -250,9 +366,16 @@ if __name__ == "__main__":
     parser.add_argument(
         "--env",
         type=str,
-        choices=["single", "two_arm"],
+        choices=["single", "two_arm", "goal", "two_arm_goal"],
         default="single",
-        help="single-arm rebound task or two-arm task (default: single)",
+        help="single-arm rebound, two-arm, single-arm goal-scoring, or two-arm air hockey match "
+        "(default: single)",
+    )
+    parser.add_argument(
+        "--opponent",
+        type=str,
+        default="",
+        help="two_arm_goal: single-arm model for arm B, or 'classical' for the classical blocker (default: same model as arm A)",
     )
     parser.add_argument(
         "--independent",
@@ -263,8 +386,9 @@ if __name__ == "__main__":
         "--reward",
         type=str,
         choices=REWARD_TYPES,
-        default="rebound",
-        help="Reward the policy was trained with; picks default model dir and reward printout",
+        default=None,
+        help="Reward the policy was trained with; picks default model dir and reward printout "
+        "(default: goal for --env goal, else rebound)",
     )
     parser.add_argument(
         "--config",
@@ -315,4 +439,6 @@ if __name__ == "__main__":
         help="Use deterministic actions (default: True)",
     )
     parsed_args = parser.parse_args()
+    if parsed_args.reward is None:
+        parsed_args.reward = "goal" if parsed_args.env in ("goal", "two_arm_goal") else "rebound"
     main(parsed_args)

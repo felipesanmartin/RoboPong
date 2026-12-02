@@ -28,6 +28,44 @@ from controllers.ur5e_kinematics import UR5eKinematics
 from vision.puck_detector import PuckColorDetector
 
 
+ARRIVAL_TTI_MAX = 3.0  # s, cap for "no arrival soon"
+
+
+def predict_arrival(
+    puck_x: float,
+    puck_y: float,
+    puck_vx: float,
+    puck_vy: float,
+    paddle_x: float = -1.75,
+    far_x: float = 1.89,
+    wall_y: float = 0.79,
+) -> Tuple[float, float, float]:
+    """Where, how and when the puck reaches the paddle line, in the arm's own frame.
+
+    Straight-line flight with mirror bounces off the side walls (|y| = wall_y for the puck
+    centre); a puck moving away is assumed to bounce back off x = far_x.
+
+    Returns:
+        (y, vy, time) on arrival at x = paddle_x; time is capped at ARRIVAL_TTI_MAX
+        (y, vy are then the current values).
+    """
+    if puck_vx > 0.05:
+        t_far = (far_x - puck_x) / puck_vx
+        t = t_far + (far_x - paddle_x) / puck_vx
+    elif puck_vx < -0.05:
+        t = (paddle_x - puck_x) / puck_vx
+    else:
+        t = np.inf
+    if not np.isfinite(t) or t > ARRIVAL_TTI_MAX or t < 0.0:
+        return float(puck_y), float(puck_vy), ARRIVAL_TTI_MAX
+    y = puck_y + puck_vy * t
+    period = 4.0 * wall_y
+    m = (y + wall_y) % period
+    if m <= 2.0 * wall_y:
+        return float(m - wall_y), float(puck_vy), float(t)
+    return float(3.0 * wall_y - m), float(-puck_vy), float(t)
+
+
 class PaddleArm:
     """Joint indices and paddle tracking state for one UR5e arm in a MuJoCo model.
 
@@ -220,6 +258,9 @@ class BaseUR5eEnv(gym.Env, ABC):
         # Subclasses must define observation_space
         self.observation_space: spaces.Space = None
 
+        # Append predicted arrival (y, vy, time) at the paddle line to arm_obs (goal tasks)
+        self.arrival_obs = False
+
         # Internal state tracking
         self.step_count = 0
         # True if the puck touched the back wall during the last apply_action()
@@ -319,15 +360,17 @@ class BaseUR5eEnv(gym.Env, ABC):
         puck_x, puck_y, puck_vx, puck_vy = arm.to_local(*puck)
         rel_x = puck_x - pad_x
         rel_y = puck_y - pad_y
-        return np.concatenate(
-            [
-                [pad_x, pad_y, pad_vx, pad_vy],
-                [puck_x, puck_y, puck_vx, puck_vy],
-                [rel_x, rel_y, np.hypot(rel_x, rel_y)],
-                self.data.qpos[arm.qpos_idx],
-                self.data.qvel[arm.dof_idx],
-            ]
-        ).astype(np.float32)
+        parts = [
+            [pad_x, pad_y, pad_vx, pad_vy],
+            [puck_x, puck_y, puck_vx, puck_vy],
+            [rel_x, rel_y, np.hypot(rel_x, rel_y)],
+            self.data.qpos[arm.qpos_idx],
+            self.data.qvel[arm.dof_idx],
+        ]
+        if self.arrival_obs:
+            # Appended last, so the first 23 entries stay the classic single-arm observation
+            parts.append(predict_arrival(puck_x, puck_y, puck_vx, puck_vy, paddle_x=self.base_xe))
+        return np.concatenate(parts).astype(np.float32)
 
     def reset_robot_ready(self):
         """Reset robot joint positions and controllers to nominal ready keyframe."""

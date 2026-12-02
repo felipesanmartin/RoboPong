@@ -1,14 +1,14 @@
 # PPO Training Configuration for 6-DOF UR5e Air Hockey Rebound
 
 env:
-  type: single  # single or two_arm
+  type: single  # single, two_arm or goal
   side_walls: true
   use_camera: false
   frame_skip: 20
   max_episode_steps: 500
 
 reward:
-  type: rebound  # rebound, sparse or dense
+  type: rebound  # rebound, sparse, dense or goal (--env goal defaults to goal)
   rebound:
     w_align: 2.0
     sigma_align: 0.08
@@ -34,6 +34,15 @@ reward:
     w_wall_hit: 30.0
     w_time: 0.01
     w_miss: 100.0
+  goal:
+    w_goal: 10.0       # puck into the opponent's goal
+    w_conceded: 10.0   # puck past the robot or off the table
+    w_hit: 0.5         # each forward strike
+    w_aim: 3.0         # shaping: puck heading for the goal mouth
+    sigma_aim: 0.30    # m, width of the aim bell at the goal line (wide, so near misses still pay)
+    min_shot_vx: 0.3
+    w_time: 0.005
+    w_action_reg: 0.001
 
 ppo:
   learning_rate: 0.0003

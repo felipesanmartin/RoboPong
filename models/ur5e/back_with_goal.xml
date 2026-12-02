@@ -1,15 +1,18 @@
 <mujoco model="back_with_goal">
   <worldbody>
     <!-- Opponent Back Wall split with center Goal Opening:
-         Goal span: Y in [-0.25, 0.25] (width = 0.50 m)
-         Left post wall:  pos = [2.0, 0.60, 0.10], size = [0.05, 0.35, 0.10] -> covers Y in [0.25, 0.95]
-         Right post wall: pos = [2.0, -0.60, 0.10], size = [0.05, 0.35, 0.10] -> covers Y in [-0.95, -0.25]
+         Goal span: Y in [-0.40, 0.40] (width = 0.80 m; was 0.50 m)
+         Left post wall:  pos = [2.1, 0.775, 0.0], size = [0.15, 0.375, 0.20] -> covers Y in [0.40, 1.15]
+         Right post wall: pos = [2.1, -0.775, 0.0], size = [0.15, 0.375, 0.20] -> covers Y in [-1.15, -0.40]
     -->
-    <geom name="front_wall_left" type="box" pos="2.0 0.60 0.10" size="0.05 0.35 0.10" material="wall_mat"/>
-    <geom name="front_wall_right" type="box" pos="2.0 -0.60 0.10" size="0.05 0.35 0.10" material="wall_mat"/>
+    <!-- Walls are 0.30 m thick and reach 0.2 m below the table (inner faces unchanged). The puck is only
+         3 cm tall: when a wall rested on the table and the puck was pushed > 3 cm into it, the contact
+         normal flipped to vertical and the puck slid through the wall. -->
+    <geom name="front_wall_left" type="box" pos="2.1 0.775 0.0" size="0.15 0.375 0.20" material="wall_mat"/>
+    <geom name="front_wall_right" type="box" pos="2.1 -0.775 0.0" size="0.15 0.375 0.20" material="wall_mat"/>
 
     <!-- Goal Target Zone Sensor / Visual indicator inside goal opening -->
-    <site name="goal_target" pos="2.0 0.0 0.02" size="0.08 0.25 0.01" type="box" material="goal_mat"/>
+    <site name="goal_target" pos="2.0 0.0 0.02" size="0.08 0.40 0.01" type="box" material="goal_mat"/>
   </worldbody>
 
   <contact>

@@ -1,8 +1,11 @@
 <mujoco model="side_walls">
   <worldbody>
     <!-- Lateral Side Rebound Walls at Y = +/- 0.90 m -->
-    <geom name="left_wall" type="box" pos="0.0 0.90 0.10" size="2.05 0.05 0.10" material="wall_mat"/>
-    <geom name="right_wall" type="box" pos="0.0 -0.90 0.10" size="2.05 0.05 0.10" material="wall_mat"/>
+    <!-- Walls are 0.30 m thick and reach 0.2 m below the table (inner faces unchanged). The puck is only
+         3 cm tall: when a wall rested on the table and the puck was pushed > 3 cm into it, the contact
+         normal flipped to vertical and the puck slid through the wall. -->
+    <geom name="left_wall" type="box" pos="0.0 1.0 0.0" size="2.25 0.15 0.20" material="wall_mat"/>
+    <geom name="right_wall" type="box" pos="0.0 -1.0 0.0" size="2.25 0.15 0.20" material="wall_mat"/>
   </worldbody>
 
   <contact>

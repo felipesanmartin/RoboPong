@@ -1,0 +1,31 @@
+# RoboPong — environment for the two-arm UR5e scene (and the newer saved models)
+#
+# Needs Python >= 3.11. The two-arm scene attaches the same arm model twice,
+# which needs MuJoCo >= 3.3 (Python 3.8 stops at MuJoCo 3.2.3), and models
+# saved with NumPy 2.x won't load under NumPy 1.x.
+# Versions match the computer the saved models were trained on
+# (Python 3.11, SB3 2.9.2, PyTorch 2.15.0+cpu, NumPy 2.4.6, Gymnasium 1.4.0).
+#
+# Setup (no sudo needed):
+#   python3 -m pip install --user uv
+#   uv python install 3.11
+#   uv venv .venv311 --python 3.11
+#   source .venv311/bin/activate
+#   uv pip install -r requirements-two-arm.txt
+#
+# PyTorch is the CPU build: PPO with an MLP policy runs faster on CPU, and
+# the wheel is ~10x smaller. For a GPU build, remove the index line below
+# and pick the right CUDA wheel from pytorch.org.
+
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.15.0+cpu
+
+stable-baselines3[extra]==2.9.2
+gymnasium==1.4.0
+numpy==2.4.6
+cloudpickle==3.1.3
+mujoco==4.0.1
+opencv-python==5.1.0.95
+pyyaml==6.0.4
+matplotlib==3.11.2
+tensorboard==2.21.0
